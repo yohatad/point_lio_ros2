@@ -141,7 +141,7 @@
             # preemptively; revert if this doesn't help.
             odom_lookup_timeout: 0.1
             # CHANGED from l2lidar_frame_imu: the estimated body is now the
-            # camera's IMU. sensor_tf.yaml already publishes the full chain
+            # camera's IMU. pepper_sensor_tf already publishes the full chain
             # base_footprint -> l2lidar_frame -> camera_camera_link ->
             # camera_gyro_frame -> camera_imu_frame -> camera_imu_optical_frame,
             # so the tree still closes -- but lio_odom_bridge must be told

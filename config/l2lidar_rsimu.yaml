@@ -1,7 +1,9 @@
-# Point-LIO for the Unitree L2 lidar driven by the REALSENSE IMU (/camera/imu)
-# instead of the L2's own (/imu/data). A/B partner to l2lidar_node.yaml --
-# everything not mentioned below is identical to it, so read that file for the
-# shared rationale.
+# Point-LIO for the Unitree L2 lidar on the Pepper rig, driven by the REALSENSE
+# IMU (/camera/imu) instead of the L2's own (/imu/data). The only Point-LIO
+# config for this rig: the L2-IMU variant (l2lidar_node.yaml) was removed on
+# 2026-11-28, as FAST-LIO's l2.yaml was before it; its shared rationale now
+# lives here. Companion: FAST_LIO/config/l2_rsimu.yaml (same sensors, other
+# backend).
 #
 # WHY. The L2's gyro suppresses rotation about the gravity axis: below ~16 deg/s
 # it reports EXACTLY zero, between 16 and 50 it chatters between zero and the
@@ -10,10 +12,21 @@
 # hand-turn control that rules out drivetrain vibration, in
 # utils/L2_IMU/REPORT.md; investigation record in LOG.md sections 11-20.
 #
-# STATUS: UNVALIDATED. Not yet run. The FAST-LIO equivalent
-# (FAST_LIO/config/l2_rsimu.yaml) measured 3.8 % -> 2.4 % mean yaw error and
-# 11.2 % -> 4.6 % worst on a dropout-heavy window; this config has not had the
-# same A/B.
+# TWO NOISE MODELS, AND WHICH ONE RUNS DEPENDS ON THE LAUNCH FILE. Point-LIO's
+# use_imu_as_input (a node parameter, not set in this file) picks one pair:
+#   false -> OUTPUT model: acc_cov_output, gyr_cov_output, imu_meas_acc_cov,
+#            imu_meas_omg_cov. mapping_l2lidar_node.launch.py sets false, so
+#            odometry and mapping (pointlio_odometry, pointlio_lc_l2) use this.
+#   true  -> INPUT model: acc_cov_input, gyr_cov_input. Point-LIO's default
+#            (parameters.cpp), so localization_l2.launch.py, which leaves it
+#            unset, uses this.
+# Editing a pair the mode you are running does not use changes nothing.
+# b_acc_cov / b_gyr_cov are used by both.
+#
+# STATUS. mapping_l2lidar_node.launch.py records an A/B with this config on
+# slam_20260823 (output model APE 0.31 m against the input model's 1.06 m).
+# The FAST-LIO equivalent (FAST_LIO/config/l2_rsimu.yaml) measured 3.8 % ->
+# 2.4 % mean yaw error and 11.2 % -> 4.6 % worst on a dropout-heavy window.
 
 /**:
     ros__parameters:
@@ -29,28 +42,37 @@
         filter_size_surf: 0.25
         filter_size_map: 0.25
         common:
-            lid_topic: "/points"
-            imu_topic: "/camera/imu"    # CHANGED from /imu/data
-            # /camera/imu is published BEST_EFFORT, exactly like /imu/data, so
-            # bag replay needs it in config/play_qos.yaml or rmw silently
-            # delivers nothing and Point-LIO waits forever for IMU init.
-            con_frame: false
-            con_frame_num: 1
-            cut_frame: false
-            cut_frame_time_interval: 0.1
+            lid_topic: "/points"        # input PointCloud2 topic
+            imu_topic: "/camera/imu"    # the RealSense IMU, not the L2's /imu/data
+            # Subscribed with SensorDataQoS (BEST_EFFORT), which is how the
+            # RealSense publishes it, live and on bag replay alike; replay
+            # needs no QoS override.
+            con_frame: false            # true: combine several LiDAR frames into one
+            con_frame_num: 1            # the number of frames combined
+            cut_frame: false            # true: cut one LiDAR frame into several subframes
+            cut_frame_time_interval: 0.1  # should be an integral fraction of 1 / LiDAR frequency
+            # Time offset between LiDAR and IMU (subtracted from IMU stamps).
             time_lag_imu_to_lidar: 0.0
-            # ^ NOT known to be zero here. l2lidar_node.yaml can assume 0.0
-            # because the L2 timestamps both streams; the RealSense is a
-            # different driver with its own clock. Cross-correlating the two
+            # ^ NOT known to be zero here. With the L2's own IMU it could be
+            # assumed 0.0 because the L2 timestamps both streams; the RealSense
+            # is a different driver with its own clock. Cross-correlating the two
             # gyros put the offset within 5 ms, and a +/-20 ms sweep on the
             # FAST-LIO side came out flat, but that was FAST-LIO's
             # time_offset_lidar_to_imu -- re-sweep here if registration looks
             # smeared during rotation.
 
         preprocess:
-            lidar_type: 5
-            scan_line: 18
-            timestamp_unit: 0
+            lidar_type: 5               # 5 = Unitree L2 parser
+            scan_line: 18               # -> N_SCANS. INERT on lidar_type 5: unilidar_handler (preprocess.cpp:259-302) has no ring logic at all, and unilidar_ros::Point has no ring member. N_SCANS is only used by velodyne_handler (185-188) and hesai_handler (317-319). FAST-LIO's 1 is equally inert; the mismatch has no effect.
+            # LIVE on this path, and correctly set. unilidar_handler:288 does
+            # `added_pt.curvature = pl_orig.points[i].time * time_unit_scale`,
+            # and 0 (=SEC) gives time_unit_scale = 1e3, converting the field's
+            # relative SECONDS into the milliseconds curvature expects.
+            # Measured 0 -> 0.0929 s across an 0.0885 s sweep on
+            # bag/slam_august_8_bag confirms the field really is seconds.
+            # NOTE this is the OPPOSITE of FAST-LIO, whose l2_handler hardcodes
+            # the 1e3 and ignores this parameter entirely.
+            timestamp_unit: 0           # l2lidar_node publishes the per-point "time" field as relative seconds (float32)
             # 2026-08-12: 0.5 -> 0.1 for cross-estimator consistency, so all
             # three LIO variants are fed the same points and an A/B compares
             # like with like.
@@ -66,23 +88,26 @@
             blind: 0.1
 
         mapping:
-            imu_en: true
-            start_in_aggressive_motion: false
-            extrinsic_est_en: false
-            imu_time_inte: 0.005        # CHANGED from 0.004: RealSense is 200 Hz, the L2 250 Hz
+            imu_en: true                # use the IMU at all; false = lidar-only
+            start_in_aggressive_motion: false  # if true, a preknown gravity must be given in gravity_init
+            extrinsic_est_en: false     # extrinsic fixed from the rig calibration, not estimated online
+            imu_time_inte: 0.005        # = 1 / IMU rate: the RealSense is 200 Hz (the L2's IMU was 250 Hz)
             satu_acc: 30.0              # RealSense max observed 19.3 m/s^2 -- ample headroom
             satu_gyro: 35.0             # rad/s; RealSense max observed 2.84 rad/s (162.8 deg/s)
-            acc_norm: 9.81
-            lidar_meas_cov: 0.005
-            acc_cov_output: 500.0       # OUTPUT-model process noise -- INACTIVE (use_imu_as_input: true)
-            gyr_cov_output: 1000.0      # INACTIVE
-            b_acc_cov: 0.0001           # bias random walk: L2 values kept as a starting point.
-            b_gyr_cov: 0.0001           # NOT characterised for the D435i -- the static bags cannot
-                                        # determine it (LOG.md section 16b), so settle it by A/B.
-            imu_meas_acc_cov: 0.1       # INACTIVE
-            imu_meas_omg_cov: 0.1       # INACTIVE
-            # ACTIVE pair (use_imu_as_input: true). Rescaled from
-            # l2lidar_node.yaml by the measured variance ratio between the two
+            acc_norm: 9.81              # 1.0 for g as unit, 9.81 for m/s^2
+            lidar_meas_cov: 0.005       # weight the lidar hard relative to the IMU
+            # OUTPUT-model pair (use_imu_as_input: false; see header): the one
+            # mapping and odometry run.
+            acc_cov_output: 500.0
+            gyr_cov_output: 1000.0
+            b_acc_cov: 0.0001           # bias random walk, both models: the L2's values kept as a
+            b_gyr_cov: 0.0001           # starting point. NOT characterised for the D435i -- the static
+                                        # bags cannot determine it (LOG.md section 16b), so settle it by A/B.
+            imu_meas_acc_cov: 0.1       # OUTPUT model
+            imu_meas_omg_cov: 0.1       # OUTPUT model
+            # INPUT-model pair (use_imu_as_input: true; see header): the one
+            # localization runs. Rescaled from the L2-IMU config's values
+            # (gyr 0.1, acc 2.0) by the measured variance ratio between the two
             # IMUs on gated-still windows with the lidar motor running -- which
             # is the operating condition, and where the L2 sits at gyro 0.745
             # deg/s / accel 0.374 m/s^2 against the RealSense's 2.771 / 0.125:
@@ -94,22 +119,39 @@
             # always reports beats a quiet one that reports zero for 30 % of
             # rotation -- and in angle terms this noise costs ~0.06 deg per
             # scan against the 5+ deg per turn the suppression was costing.
-            gyr_cov_input: 1.4          # was 0.1
-            acc_cov_input: 0.22         # was 2.0
-            plane_thr: 0.1
-            match_s: 81.0
-            fov_degree: 180.0
-            det_range: 30.0
+            gyr_cov_input: 1.4
+            acc_cov_input: 0.22
+            plane_thr: 0.1              # plane criterion threshold; smaller = flatter planes only
+            match_s: 81.0               # scale factor on the point-to-plane association gating
+            fov_degree: 180.0           # DEAD: laserMapping.cpp:728-729 computes FOV_DEG/HALF_FOV_COS into LOCALS and nothing reads them. FAST-LIO's 360.0 is equally inert -- the mismatch has no effect.
+            det_range: 30.0             # Unitree L2 actual max range
+            # FALSE on purpose -- this is the KEY setting that makes Point-LIO's
+            # 'odom' frame mean the same thing as FAST-LIO's.
+            #   true  -> Point-LIO rotates its world frame so Z is up, using the
+            #            accelerometer at startup. FAST-LIO does NOT do this (its
+            #            equivalent line is commented out upstream; it keeps
+            #            gravity as an estimated S2 state instead). The two
+            #            backends then produce DIFFERENT 'odom' orientations
+            #            under the same frame name, so anything downstream that
+            #            uses odom for geometry silently changes behaviour when
+            #            you swap backends.
+            #   false -> gravity is taken from the measured mean_acc in the
+            #            initial IMU body frame and state.rot stays IDENTITY --
+            #            byte-for-byte the same policy as FAST-LIO.
+            # The IMU is rigidly mounted, and its mount is captured once in the
+            # rig calibration (pepper_slam's urdf/sensor_rig.xacro). A rigid,
+            # calibrated mount is a better source for the leveling rotation than
+            # a startup accelerometer sample, so there is nothing to gain here.
             gravity_align: false
-            gravity: [0.0, 0.0, -9.810]
+            gravity: [0.0, 0.0, -9.810]  # gravity to be aligned -- only used when gravity_align is true
             # Gravity in the FIRST IMU BODY FRAME, i.e. the negative of the mean
-            # accelerometer reading at rest -- same convention as
-            # l2lidar_node.yaml's L2 value, but that one is expressed in the L2
-            # frame (gravity along +X) and is WRONG for this topic. Measured on
-            # a stationary window of bags/l2_diag_0811_1031: the RealSense reads
-            # [+0.0726, -9.7176, -0.0297] at rest, so gravity is its negative.
-            # The RealSense IMU is optical-convention (Y down), which is why
-            # this is nearly a pure +Y vector where the L2's is nearly +X.
+            # accelerometer reading at rest. Only used when
+            # start_in_aggressive_motion is true, but wrong values here would
+            # silently corrupt that path. Measured on a stationary window of
+            # bags/l2_diag_0811_1031: the RealSense reads [+0.0726, -9.7176,
+            # -0.0297] at rest, so gravity is its negative. The RealSense IMU is
+            # optical-convention (Y down), which is why this is nearly a pure +Y
+            # vector where the L2's was nearly +X.
             gravity_init: [-0.0726, 9.7176, 0.0297]
             # Lidar origin expressed in the RealSense IMU frame:
             #   p_camera_imu_optical = extrinsic_R * p_l2lidar + extrinsic_T
@@ -119,19 +161,20 @@
             # the derivation. NB the target is camera_imu_OPTICAL_frame, which is
             # what /camera/imu is stamped with -- omitting the final optical
             # rotation leaves the extrinsic 87.4 deg wrong. VALIDATED against
-            # gravity to 2.59 deg.
+            # gravity to 2.59 deg. pepper_slam's test_rig_consistency.py checks
+            # these values against the rig URDF.
             extrinsic_T: [ 0.009866, 0.056363, -0.008096 ]
             extrinsic_R: [  0.434395,  0.900105,  0.033359,
                            -0.899601,  0.435404, -0.033784,
                            -0.044933, -0.015334,  0.998872 ]
 
         odometry:
-            publish_odometry_without_downsample: false
+            publish_odometry_without_downsample: false  # per-scan odometry (~11 Hz); per-point publishing (~60k msg/s) was a large share of the real-time overload
 
         publish:
-            path_en: true
-            scan_publish_en: true
-            scan_bodyframe_pub_en: true
+            path_en: true               # false: close the path output
+            scan_publish_en: true       # false: close all the point cloud output
+            scan_bodyframe_pub_en: true  # body-frame scans; required for /cloud_registered_body, which fastlio_lc_pgo subscribes to
             # TEST_PLAN_map_odom.md diagnostic: default 0.05s TF lookup
             # timeout for the odom -> base_footprint sample at the scan stamp
             # caused a growing series of "map -> odom step ... held" warnings
@@ -140,18 +183,29 @@
             # the suspected cause). Applying the same widened value here
             # preemptively; revert if this doesn't help.
             odom_lookup_timeout: 0.1
-            # CHANGED from l2lidar_frame_imu: the estimated body is now the
-            # camera's IMU. pepper_sensor_tf already publishes the full chain
-            # base_footprint -> l2lidar_frame -> camera_camera_link ->
-            # camera_gyro_frame -> camera_imu_frame -> camera_imu_optical_frame,
-            # so the tree still closes -- but lio_odom_bridge must be told
-            # which frame:  lidar_imu_frame:=camera_imu_optical_frame
-            # or it keeps its l2lidar_frame_imu default and silently produces a
-            # wrong odom -> base_footprint.
+            # The estimated body is the camera's IMU. pepper_sensor_tf publishes
+            # the full chain base_footprint -> l2lidar_frame -> camera_camera_link
+            # -> camera_gyro_frame -> camera_imu_frame -> camera_imu_optical_frame,
+            # so the tree closes -- but lio_odom_bridge must be told which frame:
+            #   lidar_imu_frame:=camera_imu_optical_frame
+            # (every pepper_slam / fastlio_lc_pgo entry point passes it), or it
+            # keeps its l2lidar_frame_imu default and silently produces a wrong
+            # odom -> base_footprint. This is also the frame_id stamped on
+            # /cloud_registered_body, so it MUST be a real frame in the TF tree:
+            # octomap_server looks it up and silently drops every scan it cannot
+            # resolve (upstream's default is the nonexistent "body"). The
+            # Odometry child_frame_id is a SEPARATE parameter
+            # (odom_child_frame_id); see mapping_l2lidar_node.launch.py.
             body_frame: "camera_imu_optical_frame"
 
+        # Where pcd_save_en writes the raw accumulated cloud at shutdown.
+        # Upstream hardcoded this into the SOURCE TREE; now configurable,
+        # matching FAST-LIO's map_file_path. NOTE this is the raw,
+        # un-loop-closed cloud; for a localization prior prefer
+        # pointlio_lc_l2.launch.py's /pgo_batch_optimize map_batch.pcd, which is
+        # loop-corrected.
         map_file_path: "/home/yoha/Lidar/run_l2_pointlio_rsimu/l2_pointlio_rsimu_map.pcd"
 
         pcd_save:
-            pcd_save_en: false      # off by default so an A/B run cannot overwrite a map
-            interval: -1
+            pcd_save_en: false          # off by default so an A/B run cannot overwrite a map
+            interval: -1                # frames per pcd file; -1 = all in ONE file (held in RAM for the whole run)

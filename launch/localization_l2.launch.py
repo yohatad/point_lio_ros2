@@ -66,9 +66,9 @@ def generate_launch_description():
         # composed through body -> base, so a mismatched body frame either
         # fails to resolve (no TF at all) or composes through the wrong mount.
         DeclareLaunchArgument('body_frame', default_value='camera_imu_optical_frame',
-            description='Frame the filter estimates. camera_imu_optical_frame '
-                        'for l2lidar_rsimu.yaml, l2lidar_frame_imu for '
-                        'l2lidar_node.yaml.'),
+            description='Frame the filter estimates: the config s '
+                        'publish.body_frame, camera_imu_optical_frame for '
+                        'l2lidar_rsimu.yaml.'),
         # ScanContext descriptor geometry, sized to the L2 rather than
         # upstream's 64-beam car lidar.
         DeclareLaunchArgument('sc_max_radius', default_value='10.0',

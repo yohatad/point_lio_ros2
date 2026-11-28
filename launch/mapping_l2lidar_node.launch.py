@@ -14,9 +14,9 @@ def generate_launch_description():
     # Declare the RViz argument
     config_file_arg = DeclareLaunchArgument(
         'config_file', default_value='l2lidar_rsimu.yaml',
-        description='Config under point_lio/config. l2lidar_node.yaml uses the '
-                    "L2's own IMU; l2lidar_rsimu.yaml uses the RealSense's "
-                    '(/camera/imu) -- see utils/L2_IMU/REPORT.md for why.'
+        description='Config under point_lio/config. l2lidar_rsimu.yaml uses '
+                    "the RealSense's IMU (/camera/imu); the L2's own loses "
+                    'heading (utils/L2_IMU/REPORT.md), and its config was removed.'
     )
     rviz_arg = DeclareLaunchArgument(
         'rviz', default_value='true',
@@ -47,7 +47,7 @@ def generate_launch_description():
             # Output model (IMU as measurement, Point-LIO's native mode). A/B on
             # slam_20260823 vs the input model: APE 1.06 -> 0.31 m, RPE 4.9 -> 1.0 %/10 m.
             # The earlier note that the input model was more robust to the L2's
-            # IMU predates the RealSense-IMU config; re-check if l2lidar_node.yaml is used.
+            # IMU predates the RealSense-IMU config, the only one now.
             'use_imu_as_input': False,
             'prop_at_freq_of_imu': True,
             'check_satu': True,
@@ -91,8 +91,7 @@ def generate_launch_description():
     # the same include FAST-LIO's callers use, so both estimators get one
     # bridge setup: parameters from pepper_slam_configuration.yaml, the body
     # frame from lidar_imu_frame (default camera_imu_optical_frame, the frame
-    # l2lidar_rsimu.yaml names -- an L2-IMU run with l2lidar_node.yaml must
-    # pass lidar_imu_frame:=l2lidar_frame_imu, as with FAST-LIO), and the
+    # l2lidar_rsimu.yaml names), and the
     # overrides it declares (flatten_base_frame, bridge_level_frame,
     # level_frame_as_child, ...) taken from the caller when set and from the
     # configuration file otherwise.

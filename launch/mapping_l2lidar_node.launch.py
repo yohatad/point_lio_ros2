@@ -16,7 +16,7 @@ def generate_launch_description():
         'config_file', default_value='l2lidar_rsimu.yaml',
         description='Config under point_lio/config. l2lidar_rsimu.yaml uses '
                     "the RealSense's IMU (/camera/imu); the L2's own loses "
-                    'heading (utils/L2_IMU/REPORT.md), and its config was removed.'
+                    'heading (D4.2, "Unitree L2 IMU Deficiency"), and its config was removed.'
     )
     rviz_arg = DeclareLaunchArgument(
         'rviz', default_value='true',

@@ -8,9 +8,8 @@
 # WHY. The L2's gyro suppresses rotation about the gravity axis: below ~16 deg/s
 # it reports EXACTLY zero, between 16 and 50 it chatters between zero and the
 # correct value, above ~50 it is accurate to 0.3 %. Pepper's normal pivot speeds
-# (10-25 deg/s) sit inside the suppressed band. Full evidence, including the
-# hand-turn control that rules out drivetrain vibration, in
-# utils/L2_IMU/REPORT.md; investigation record in LOG.md sections 11-20.
+# (10-25 deg/s) sit inside the suppressed band. Evidence in Deliverable
+# D4.2, "Unitree L2 IMU Deficiency".
 #
 # TWO NOISE MODELS, AND WHICH ONE RUNS DEPENDS ON THE LAUNCH FILE. Point-LIO's
 # use_imu_as_input (a node parameter, not set in this file) picks one pair:
@@ -83,7 +82,7 @@
             # every scan (1106 of ~5300 points on bag/slam_august_8_bag);
             # at 0.1 it discards 0.03 % (~1.5 points). Point-LIO now sees the
             # near field it previously rejected -- including the band the L2
-            # distorts most (LOG.md section 14.3). If registration degrades,
+            # distorts most. If registration degrades,
             # this is the first thing to put back to 0.5.
             blind: 0.1
 
@@ -102,7 +101,7 @@
             gyr_cov_output: 1000.0
             b_acc_cov: 0.0001           # bias random walk, both models: the L2's values kept as a
             b_gyr_cov: 0.0001           # starting point. NOT characterised for the D435i -- the static
-                                        # bags cannot determine it (LOG.md section 16b), so settle it by A/B.
+                                        # bags cannot determine it, so settle it by A/B.
             imu_meas_acc_cov: 0.1       # OUTPUT model
             imu_meas_omg_cov: 0.1       # OUTPUT model
             # INPUT-model pair (use_imu_as_input: true; see header): the one
